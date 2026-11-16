@@ -1,0 +1,12 @@
+[package]
+name = "juice-remote-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = "1.0.229"
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[lints]
+workspace = true

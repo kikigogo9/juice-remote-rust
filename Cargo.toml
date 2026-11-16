@@ -1,0 +1,17 @@
+[workspace]
+members = [
+    "crates/juice-remote-core",
+    "crates/juice-remote",
+]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -100 }
+unwrap_used = "deny"
+expect_used = "deny"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
