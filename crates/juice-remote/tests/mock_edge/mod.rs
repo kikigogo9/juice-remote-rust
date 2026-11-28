@@ -1,8 +1,9 @@
-//! Mock Juice edge for M6 integration tests.
+//! Mock Juice edge for M6/M8 integration tests.
 //!
 //! A tokio-tungstenite WebSocket server implementing the documented server
 //! behaviours: token auth on upgrade, announcement accept/reject, task pushes,
 //! ping frames, controlled close, and frame recording in both directions.
+//! Also supports pushing binary multipart frames for the events routes.
 
 use futures::{SinkExt, StreamExt};
 use http::StatusCode;
@@ -24,6 +25,8 @@ use tracing::{error, info};
 pub struct MockState {
     /// Frames received from the client, in order.
     pub incoming: Arc<Mutex<VecDeque<String>>>,
+    /// Binary frames received from the client, in order.
+    pub incoming_binary: Arc<Mutex<VecDeque<Vec<u8>>>>,
     /// Frames sent to the client, in order.
     pub outgoing: Arc<Mutex<VecDeque<String>>>,
     /// Token required during the HTTP upgrade (None = accept any token).
@@ -47,6 +50,7 @@ impl MockState {
         Self::default()
     }
 
+    #[allow(dead_code)]
     pub fn incoming_count(&self) -> usize {
         self.incoming.lock().unwrap().len()
     }
@@ -71,6 +75,14 @@ impl MockState {
         self.incoming.lock().unwrap().push_back(frame.to_string());
     }
 
+    /// Record a binary frame received from the client.
+    pub fn record_incoming_binary(&self, bytes: &[u8]) {
+        self.incoming_binary
+            .lock()
+            .unwrap()
+            .push_back(bytes.to_vec());
+    }
+
     /// Record a frame sent to the client.
     pub fn record_outgoing(&self, frame: &str) {
         self.outgoing.lock().unwrap().push_back(frame.to_string());
@@ -81,11 +93,22 @@ impl MockState {
 #[derive(Debug, Clone)]
 pub struct MockPusher {
     tx: mpsc::UnboundedSender<String>,
+    /// Optional binary frames pushed to the client (events route).
+    #[allow(dead_code)]
+    bin_tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
 }
 
 impl MockPusher {
     pub fn push(&self, frame: String) {
         let _ = self.tx.send(frame);
+    }
+
+    /// Push a binary multipart frame to the connected client.
+    #[allow(dead_code)]
+    pub fn push_binary(&self, bytes: Vec<u8>) {
+        if let Some(tx) = &self.bin_tx {
+            let _ = tx.send(bytes);
+        }
     }
 }
 
@@ -108,6 +131,13 @@ impl ConnectionRegistry {
     pub fn push_to_latest(&self, frame: String) {
         if let Some(pusher) = &*self.pusher.lock().unwrap() {
             pusher.push(frame);
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn push_binary_to_latest(&self, bytes: Vec<u8>) {
+        if let Some(pusher) = &*self.pusher.lock().unwrap() {
+            pusher.push_binary(bytes);
         }
     }
 }
@@ -161,6 +191,11 @@ impl MockEdge {
     pub fn push(&self, frame: String) {
         self.connections.push_to_latest(frame);
     }
+
+    #[allow(dead_code)]
+    pub fn push_binary(&self, bytes: Vec<u8>) {
+        self.connections.push_binary_to_latest(bytes);
+    }
 }
 
 /// Handle one WebSocket connection from a Juice remote client.
@@ -168,7 +203,6 @@ impl MockEdge {
 /// The connection stays open until the client sends a Close frame or the
 /// underlying stream ends. Frames pushed by tests (via `MockPusher`) are
 /// interleaved with inbound frames from the client.
-#[allow(unreachable_code)]
 async fn handle_connection(
     stream: tokio::net::TcpStream,
     state: Arc<MockState>,
@@ -202,13 +236,20 @@ async fn handle_connection(
 
     // Channel for pushing frames from the test to this connection.
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    connections.register(MockPusher { tx });
+    let (bin_tx, mut bin_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    connections.register(MockPusher {
+        tx,
+        bin_tx: Some(bin_tx),
+    });
 
     loop {
         tokio::select! {
             Some(frame) = rx.recv() => {
                 state.record_outgoing(&frame);
                 ws_stream.send(Message::Text(frame.into())).await?;
+            }
+            Some(bytes) = bin_rx.recv() => {
+                ws_stream.send(Message::Binary(bytes)).await?;
             }
             msg = ws_stream.next() => match msg {
                 Some(Ok(Message::Text(text))) => {
@@ -264,7 +305,9 @@ async fn handle_connection(
                         }
                     }
                 }
-                Some(Ok(Message::Binary(_))) => {}
+                Some(Ok(Message::Binary(bytes))) => {
+                    state.record_incoming_binary(&bytes);
+                }
                 Some(Ok(Message::Ping(_))) => {}
                 Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_))) => return Ok(()),
