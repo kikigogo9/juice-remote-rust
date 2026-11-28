@@ -5,8 +5,7 @@ edition = "2024"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "net"] }
-tokio-util = { version = "0.7", features = ["rt", "cancellation"] }
-tokio-tungstenite = { version = "0.23", features = ["rustls-native-roots"] }
+tokio-tungstenite = { version = "0.23", features = ["rustls-native-certs"] }
 http = "1"
 futures = "0.3"
 anyhow = "1"
@@ -15,3 +14,6 @@ dotenvy = "0.15"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 juice-remote-core = { path = "../juice-remote-core" }
+
+[lints]
+workspace = true

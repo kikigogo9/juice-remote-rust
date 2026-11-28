@@ -1,6 +1,0 @@
-[clippy]
-all = { level = "deny", priority = -100 }
-unwrap_used = "deny"
-expect_used = "deny"
-missing_errors_doc = "warn"
-missing_panics_doc = "warn"
