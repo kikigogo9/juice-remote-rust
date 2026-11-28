@@ -28,6 +28,7 @@ pub struct ExponentialBackoff {
 }
 
 impl ExponentialBackoff {
+    /// Create a new backoff with the given base and max delays.
     pub fn new(base: Duration, max: Duration) -> Self {
         Self { base, max, n: 0 }
     }

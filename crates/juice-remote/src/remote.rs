@@ -1,3 +1,5 @@
+//! Reverse Channel client: public API and single-connection state machine.
+
 use futures::{SinkExt, StreamExt};
 use juice_remote_core::frame::Ack;
 use juice_remote_core::frame::Announcement;
@@ -19,6 +21,8 @@ use crate::error::RemoteError;
 use crate::reconnect::run_with_reconnect;
 use crate::ws::Socket;
 
+/// A Juice remote client: announces a name and serves task pushes over a
+/// Reverse Channel WebSocket connection.
 pub struct RemoteService {
     name: String,
     edge_url: String,
@@ -28,6 +32,10 @@ pub struct RemoteService {
 }
 
 impl RemoteService {
+    /// Create a new remote service with default configuration.
+    ///
+    /// `new` strips trailing `/` characters from `edge_url`. Use
+    /// [`RemoteService::with_config`] to override the resolved config.
     pub fn new(
         name: impl Into<String>,
         edge_url: impl Into<String>,
@@ -79,6 +87,9 @@ impl RemoteService {
         self.registry.register_async(handler)
     }
 
+    /// Run the remote client until `shutdown` is cancelled or the connection
+    /// ends.
+    ///
     /// # Errors
     ///
     /// Returns `RemoteError::Disconnected` when the connection drops, or

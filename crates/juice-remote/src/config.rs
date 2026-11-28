@@ -15,10 +15,15 @@ use std::time::Duration;
 /// Tuning values for the WebSocket connection and reconnect behaviour.
 #[derive(Debug, Clone)]
 pub struct RemoteConfig {
+    /// Maximum WebSocket message size in bytes (default 50 MiB).
     pub max_message_size: usize,
+    /// Ping interval for the WebSocket connection.
     pub ping_interval: Duration,
+    /// Ping timeout for the WebSocket connection.
     pub ping_timeout: Duration,
+    /// Maximum concurrent tasks; `0` means unbounded.
     pub max_concurrent_tasks: usize,
+    /// Reconnect policy.
     pub reconnect: ReconnectConfig,
 }
 
@@ -39,9 +44,13 @@ pub struct ReconnectConfig {
 /// the tuning config.
 #[derive(Debug, Clone)]
 pub struct ResolvedConfig {
+    /// Remote's declared name.
     pub name: String,
+    /// Juice edge URL (trailing `/` stripped).
     pub edge_url: String,
+    /// Edge token presented during the WebSocket upgrade.
     pub api_token: String,
+    /// Resolved tuning and reconnect config.
     pub config: RemoteConfig,
 }
 
@@ -80,24 +89,33 @@ pub struct MissingConfig(pub String);
 #[derive(Debug, clap::Parser, Clone)]
 #[command(name = "juice-remote")]
 pub struct Cli {
+    /// Remote's declared name (env: `JUICE_REMOTE_NAME`).
     #[arg(long, env = "JUICE_REMOTE_NAME")]
     pub name: Option<String>,
+    /// Juice edge URL (env: `JUICE_REMOTE_EDGE_URL`).
     #[arg(long, env = "JUICE_REMOTE_EDGE_URL")]
     pub edge_url: Option<String>,
+    /// Edge token (env: `JUICE_REMOTE_EDGE_TOKEN`).
     #[arg(long, env = "JUICE_REMOTE_EDGE_TOKEN")]
     pub token: Option<String>,
 
+    /// WebSocket ping interval in seconds (env: `JUICE_REMOTE_PING_INTERVAL`).
     #[arg(long, env = "JUICE_REMOTE_PING_INTERVAL")]
     pub ping_interval: Option<u64>,
+    /// WebSocket ping timeout in seconds (env: `JUICE_REMOTE_PING_TIMEOUT`).
     #[arg(long, env = "JUICE_REMOTE_PING_TIMEOUT")]
     pub ping_timeout: Option<u64>,
+    /// Maximum WebSocket message size in bytes (env: `JUICE_REMOTE_MAX_MESSAGE_SIZE`).
     #[arg(long, env = "JUICE_REMOTE_MAX_MESSAGE_SIZE")]
     pub max_message_size: Option<usize>,
+    /// Maximum concurrent tasks (env: `JUICE_REMOTE_MAX_CONCURRENT_TASKS`).
     #[arg(long, env = "JUICE_REMOTE_MAX_CONCURRENT_TASKS")]
     pub max_concurrent_tasks: Option<usize>,
 
+    /// Disable automatic reconnect entirely.
     #[arg(long)]
     pub no_reconnect: bool,
+    /// Retry when the server rejects the announced name.
     #[arg(long)]
     pub reconnect_on_reject: bool,
 }
