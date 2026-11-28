@@ -1,4 +1,6 @@
-#[derive(Debug, thiserror::Error)]
+use thiserror::Error;
+
+#[derive(Debug, Error)]
 pub enum RemoteError {
     #[error("Juice rejected the edge token (HTTP 403)")]
     Unauthorized,
@@ -10,10 +12,10 @@ pub enum RemoteError {
     Disconnected(String),
     #[error("websocket: {0}")]
     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
+    #[error("invalid HTTP request: {0}")]
+    Request(#[from] http::Error),
+    #[error("reverse channel protocol error: {0}")]
+    Protocol(String),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("protocol: {0}")]
-    Protocol(String)
 }

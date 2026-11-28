@@ -53,12 +53,12 @@ impl Registry {
         let type_id = TypeId::of::<T>();
         let type_name_str = name;
 
-        if let Some((existing_id, _, _)) = self.handlers.get(name)
+        if let Some((existing_id, existing_name, _)) = self.handlers.get(name)
             && *existing_id != type_id
         {
             return Err(RegistryError::NameConflict {
                 name: name.into(),
-                existing: type_name::<T>().into(),
+                existing: (*existing_name).to_string(),
                 new: type_name::<T>().into(),
             });
         }
@@ -88,12 +88,12 @@ impl Registry {
         let type_id = TypeId::of::<T>();
         let type_name_str = name;
 
-        if let Some((existing_id, _, _)) = self.handlers.get(name)
+        if let Some((existing_id, existing_name, _)) = self.handlers.get(name)
             && *existing_id != type_id
         {
             return Err(RegistryError::NameConflict {
                 name: name.into(),
-                existing: type_name::<T>().into(),
+                existing: (*existing_name).to_string(),
                 new: type_name::<T>().into(),
             });
         }
@@ -109,8 +109,8 @@ impl Registry {
 
     pub fn dispatch<'a>(
         &'a self,
-        id: &'a str,
-        task_type: &'a str,
+        id: &str,
+        task_type: &str,
         payload: &'a serde_json::Value,
     ) -> Dispatch<'a> {
         match self.handlers.get(task_type) {
