@@ -86,7 +86,7 @@ pub async fn run_with_reconnect(
     shutdown: CancellationToken,
 ) -> Result<(), RemoteError> {
     let registry = Arc::new(registry);
-    let mut backoff = ExponentialBackoff::new(config.reconnect.base, config.reconnect.max);
+    let mut backoff = ExponentialBackoff::default();
 
     loop {
         match serve_once(
