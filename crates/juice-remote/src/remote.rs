@@ -16,6 +16,7 @@ use crate::channel::{ChildExit, send_close, send_flush, send_text, write_pump};
 use crate::config::RemoteConfig;
 use crate::dispatch::{Dispatcher, WorkItem};
 use crate::error::RemoteError;
+use crate::reconnect::run_with_reconnect;
 use crate::ws::Socket;
 
 pub struct RemoteService {
@@ -42,6 +43,13 @@ impl RemoteService {
         }
     }
 
+    /// Override the resolved configuration (used by tests and advanced
+    /// callers; `new` uses `RemoteConfig::default()`).
+    pub fn with_config(mut self, config: RemoteConfig) -> Self {
+        self.config = config;
+        self
+    }
+
     /// Register a synchronous handler for a task type.
     ///
     /// # Errors
@@ -66,7 +74,7 @@ impl RemoteService {
     where
         T: Task + Send + Sync + 'static,
         F: Fn(T) -> Fut + Send + Sync + 'static,
-        Fut: std::future::Future<Output = Result<serde_json::Value, TaskError>> + Send + 'static,
+        Fut: Future<Output = Result<serde_json::Value, TaskError>> + Send + 'static,
     {
         self.registry.register_async(handler)
     }
@@ -77,11 +85,11 @@ impl RemoteService {
     /// `RemoteError::Unauthorized`/`RemoteError::Rejected` on auth failure.
     #[allow(clippy::result_large_err)]
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), RemoteError> {
-        serve_once(
-            &self.name,
-            &self.edge_url,
-            &self.api_token,
-            &self.config,
+        run_with_reconnect(
+            self.name,
+            self.edge_url,
+            self.api_token,
+            self.config,
             self.registry,
             shutdown,
         )
@@ -90,12 +98,12 @@ impl RemoteService {
 }
 
 #[allow(clippy::result_large_err)]
-async fn serve_once(
+pub(crate) async fn serve_once(
     name: &str,
     edge_url: &str,
     api_token: &str,
     config: &RemoteConfig,
-    registry: Registry,
+    registry: Arc<Registry>,
     shutdown: CancellationToken,
 ) -> Result<(), RemoteError> {
     let socket: Socket = tokio::select! {
@@ -137,16 +145,15 @@ async fn serve_once(
             });
         }
         None => return Err(RemoteError::Disconnected("No message received".to_string())),
-    }
+    };
 
-    let registry_arc = Arc::new(registry);
     let (work_tx, work_rx) = unbounded_channel();
     let (results_tx, mut results_rx) = unbounded_channel();
     let (writer_tx, writer_rx) = unbounded_channel();
 
     let mut children: JoinSet<ChildExit> = JoinSet::new();
 
-    let dispatcher = Dispatcher::new(Arc::clone(&registry_arc));
+    let dispatcher = Dispatcher::new(Arc::clone(&registry));
     children.spawn(async move {
         dispatcher.run_loop(work_rx, results_tx).await;
         ChildExit::Dispatcher
