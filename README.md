@@ -55,26 +55,6 @@ Auth is via the `X-Juice-Edge-Token` header on the WebSocket upgrade
 (HTTP 403 for a bad token). The remote announces its name once per
 connection and only after the server accepts it may tasks flow.
 
-## Milestone map
-
-| Milestone | Ships |
-|-----------|-------|
-| M0 | Workspace + toolchain |
-| M1 | Multipart codec |
-| M2 | Protocol frames |
-| M3 | Task trait + registry |
-| M4 | Error model |
-| M5 | Async warm-up |
-| M6 | Reverse Channel client |
-| M7 | Reconnect + configuration |
-| M8 | Events pub/sub |
-| M9 | Example, docs, polish |
-| M10 | Live conformance |
-
-M3 is the intellectual center of the project; M5–M6 are where async Rust
-clicks. See `SPEC_REVISED.md` for the full spec and `notes/mN.md` for each
-milestone's learning notes.
-
 ## License
 
 MIT. See `LICENSE`.
