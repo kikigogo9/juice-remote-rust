@@ -1,3 +1,5 @@
+use serde::{Serialize, Deserialize};
+
 /// Remote → server, first frame on the channel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Announcement { pub name: String }
@@ -10,6 +12,10 @@ pub struct Ack {
     pub error: Option<String>,
 }
 
+fn empty_object() -> serde_json::Value {
+    serde_json::Value::Null
+}
+
 /// Server → remote: a task to execute.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TaskEnvelope {
@@ -18,9 +24,9 @@ pub struct TaskEnvelope {
     pub target: Option<String>,
     #[serde(rename = "type")]
     pub task_type: String,          // `type` is a Rust reserved word → rename
-    #[serde(default = "frame::empty_object")]
+    #[serde(default = "empty_object")]
     pub metadata: serde_json::Value,
-    #[serde(default = "frame::empty_object")]
+    #[serde(default = "empty_object")]
     pub payload: serde_json::Value,
 }
 
@@ -45,7 +51,17 @@ pub enum TaskResult {
 }
 
 impl TaskResult {
-    pub fn ok(id: impl Into<String>, result: serde_json::Value) -> Self;
+    pub fn ok(id: impl Into<String>, result: serde_json::Value) -> Self {
+        TaskResult::Ok { id: id.into(), status: "ok".to_string(), result }
+    }
     pub fn error(id: impl Into<String>, ename: impl Into<String>,
-                 evalue: impl Into<String>, traceback: impl Into<String>) -> Self;
+                 evalue: impl Into<String>, traceback: impl Into<String>) -> Self {
+        TaskResult::Error {
+            id: id.into(),
+            status: "error".to_string(),
+            ename: ename.into(),
+            evalue: evalue.into(),
+            traceback: traceback.into()
+        }
+    }
 }
