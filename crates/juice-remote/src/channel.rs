@@ -8,15 +8,20 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Commands for the single writer task.
 pub enum WriterCommand {
+    /// Send a WebSocket text frame with the given payload.
     Text(String),
+    /// Flush the sink so queued frames (e.g. an automatic Pong) go out.
     Flush,
+    /// Send a close frame and shut down the writer task.
     Close,
 }
 
-/// Child task exit indicators for the connection JoinSet.
+/// Child task exit indicators for the connection `JoinSet`.
 #[derive(Debug)]
 pub enum ChildExit {
+    /// The dispatcher child exited (normally after its input channel closed).
     Dispatcher,
+    /// The writer child exited with the given result.
     Writer(Result<(), RemoteError>),
 }
 

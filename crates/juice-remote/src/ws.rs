@@ -1,3 +1,8 @@
+//! WebSocket connection helper.
+//!
+//! `ws://` and `wss://` connections use different underlying streams. Uses the
+//! type returned by `tokio-tungstenite::connect_async`.
+
 use http::Uri;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::{ClientRequestBuilder, IntoClientRequest};
@@ -6,6 +11,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::error::RemoteError;
 
+/// A WebSocket stream to the Juice edge, possibly wrapped in TLS.
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Open and configure a WebSocket connection to the Juice edge.

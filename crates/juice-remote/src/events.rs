@@ -26,6 +26,7 @@ pub struct Publisher {
 }
 
 impl Publisher {
+    /// Create a new publisher for the given edge URL and token.
     pub fn new(edge_url: String, token: String, max_message_size: usize) -> Self {
         Self {
             edge_url,
@@ -88,8 +89,10 @@ pub trait Event: serde::Serialize + Send + 'static {
 /// Error for the subscriber.
 #[derive(Debug, thiserror::Error)]
 pub enum SubError {
+    /// Ambiguous subscription prefix detected.
     #[error("ambiguous subscription prefix: {0}")]
     AmbiguousPrefix(String),
+    /// Underlying remote error.
     #[error("remote error: {0}")]
     Remote(#[from] RemoteError),
 }
@@ -109,6 +112,7 @@ pub struct Subscriber {
 }
 
 impl Subscriber {
+    /// Create a new subscriber for the given edge URL and token.
     pub fn new(edge_url: String, token: String, max_message_size: usize) -> Self {
         Self {
             edge_url,

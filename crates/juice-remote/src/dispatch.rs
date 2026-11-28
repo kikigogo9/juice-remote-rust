@@ -12,19 +12,25 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// One unit of work handed to the dispatcher.
 pub struct WorkItem {
+    /// Unique id of the task (verbatim from the wire envelope).
     pub id: String,
+    /// Wire task type name (e.g. "Ping").
     pub task_type: String,
+    /// JSON payload to deserialize into the handler's task type.
     pub payload: Value,
 }
 
 /// A completed result frame ready for the writer.
 pub type ResultFrame = TaskResult;
 
+/// Dispatches work items to registered handlers and emits result frames.
 pub struct Dispatcher {
+    /// The task registry, shared via `Arc`.
     registry: Arc<Registry>,
 }
 
 impl Dispatcher {
+    /// Create a new dispatcher backed by the given registry.
     pub fn new(registry: Arc<Registry>) -> Self {
         Self { registry }
     }

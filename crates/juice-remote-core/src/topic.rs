@@ -33,10 +33,22 @@ pub fn topic_matches(zmq_topic: &[u8], name: &str) -> bool {
 /// existing one.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AmbiguousPrefix {
+    /// `existing` is a `b"."`-delimited prefix of `new`.
     #[error("ambiguous subscription prefix: '{new}' has existing prefix '{existing}'")]
-    ExistingIsPrefix { existing: String, new: String },
+    ExistingIsPrefix {
+        /// The already-registered name.
+        existing: String,
+        /// The newly-registered name that conflicts.
+        new: String,
+    },
+    /// `new` is a `b"."`-delimited prefix of `existing`.
     #[error("ambiguous subscription prefix: '{new}' is a prefix of existing '{existing}'")]
-    NewIsPrefix { existing: String, new: String },
+    NewIsPrefix {
+        /// The already-registered name.
+        existing: String,
+        /// The newly-registered name that conflicts.
+        new: String,
+    },
 }
 
 /// Reject ambiguous name prefixes (parity with Python `_store_msg_type`).

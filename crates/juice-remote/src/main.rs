@@ -1,3 +1,8 @@
+//! Juice remote binary entry point.
+//!
+//! Parses CLI flags, loads config, registers the `Ping` task handler, and runs
+//! the remote client until shutdown.
+
 use clap::Parser;
 use std::error::Error;
 use tokio_util::sync::CancellationToken;

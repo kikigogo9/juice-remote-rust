@@ -92,10 +92,13 @@ pub fn decode<'a>(frame: &'a [u8]) -> Result<Vec<&'a [u8]>, MultipartError> {
     Ok(parts)
 }
 
+/// Error returned by the multipart codec when a frame is malformed.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MultipartError {
+    /// The frame ended before a complete 4-byte length prefix was read.
     #[error("truncated multipart frame: incomplete length prefix")]
     TruncatedPrefix,
+    /// A part's declared length exceeds the bytes remaining in the frame.
     #[error("truncated multipart frame: part exceeds frame length")]
     PartOverrunsFrame,
 }
