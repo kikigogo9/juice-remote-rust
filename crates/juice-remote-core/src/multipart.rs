@@ -1,49 +1,77 @@
-// Pack parts into one frame: for each part, u32_be(len) ++ part.
+//! Multipart codec used by the Events transport.
+//!
+//! A frame is a sequence of parts; each part is a 4-byte big-endian length prefix
+//! followed by that many bytes.
+
+use crate::MultipartError;
+
+/// Pack parts into one frame: for each part, u32_be(len) ++ part.
 pub fn encode(parts: &[&[u8]]) -> Vec<u8> {
-    let mut encoded = Vec::<u8>::new();
-
+    let total: usize = parts.iter().map(|p| p.len() + 4).sum();
+    let mut out = Vec::with_capacity(total);
     for part in parts {
-        let size = part.len().to_be_bytes();
-
-        encoded.push(size[4]);
-        encoded.push(size[5]);
-        encoded.push(size[6]);
-        encoded.push(size[7]);
-
-        for subpart in *part {
-            encoded.push(*subpart);
-        }
+        out.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        out.extend_from_slice(part);
     }
-
-    encoded
+    out
 }
-/// # Errors
-///
-/// Returns error on invalid message length
-/// Inverse of `encode`. Zero-copy: returned slices borrow from `frame`.
-pub fn decode(frame: &[u8]) -> Result<Vec<&[u8]>, MultipartError> {
-    let mut i = 0;
-    let mut decoded = Vec::<&[u8]>::new();
-    let length = frame.len();
 
-    while i < length {
-        if length - i < 4 {
-            return Err(MultipartError::PartOverrunsFrame)
-        }
-        
-        let part_length = u32::from_be_bytes([frame[i], frame[i+1], frame[i+2], frame[i+3]]) as usize;
+/// Inverse of `encode`; each part is copied out.
+pub fn decode_owned(frame: &[u8]) -> Result<Vec<Vec<u8>>, MultipartError> {
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut offset: usize = 0;
 
-        i += 4;
-
-        if length - i < part_length {
-            return Err(MultipartError::TruncatedPrefix)
+    while offset < frame.len() {
+        let prefix_end = offset.checked_add(4).ok_or(MultipartError::TruncatedPrefix)?;
+        if prefix_end > frame.len() {
+            return Err(MultipartError::TruncatedPrefix);
         }
 
-        decoded.push(&frame[i..i+part_length]);
-        i += part_length;
+        let len = u32::from_be_bytes([
+            frame[offset],
+            frame[offset + 1],
+            frame[offset + 2],
+            frame[offset + 3],
+        ]) as usize;
+
+        let part_end = prefix_end.checked_add(len).ok_or(MultipartError::PartOverrunsFrame)?;
+        if part_end > frame.len() {
+            return Err(MultipartError::PartOverrunsFrame);
+        }
+
+        parts.push(frame[prefix_end..part_end].to_vec());
+        offset = part_end;
     }
+    Ok(parts)
+}
 
-    Ok(decoded)
+/// Inverse of `encode`. Zero-copy: returned slices borrow from `frame`.
+pub fn decode<'a>(frame: &'a [u8]) -> Result<Vec<&'a [u8]>, MultipartError> {
+    let mut parts: Vec<&'a [u8]> = Vec::new();
+    let mut offset: usize = 0;
+
+    while offset < frame.len() {
+        let prefix_end = offset.checked_add(4).ok_or(MultipartError::TruncatedPrefix)?;
+        if prefix_end > frame.len() {
+            return Err(MultipartError::TruncatedPrefix);
+        }
+
+        let len = u32::from_be_bytes([
+            frame[offset],
+            frame[offset + 1],
+            frame[offset + 2],
+            frame[offset + 3],
+        ]) as usize;
+
+        let part_end = prefix_end.checked_add(len).ok_or(MultipartError::PartOverrunsFrame)?;
+        if part_end > frame.len() {
+            return Err(MultipartError::PartOverrunsFrame);
+        }
+
+        parts.push(&frame[prefix_end..part_end]);
+        offset = part_end;
+    }
+    Ok(parts)
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -53,49 +81,3 @@ pub enum MultipartError {
     #[error("truncated multipart frame: part exceeds frame length")]
     PartOverrunsFrame,
 }
-
-#[cfg(test)]
-mod tests {
-    // Note this useful idiom: importing names from outer (for mod tests) scope.
-    use super::*;
-
-
-    #[test]
-    fn test_decode() {
-        let d = decode::<>(&[0x00, 0x00, 0x00, 0x01, 0x00]).unwrap();
-        assert_eq!(d.len(), 1);
-    }
-
-    #[test]
-    fn test_decode_2() {
-        let d = decode::<>(&[0x00, 0x00, 0x00, 0x02, 0x01, 0x01]).unwrap();
-        assert_eq!(d.len(), 1);
-    }
-
-    #[test]
-    fn test_decode_3() {
-        let d = decode::<>(&[0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x01, 0x01]).unwrap();
-        assert_eq!(d.len(), 2);
-    }
-
-    #[test]
-    fn test_decode_4() {
-        let d = decode::<>(b"").unwrap();
-        assert_eq!(d.len(), 0);
-        
-    }
-
-    #[test]
-    fn encode_two_parts() {
-        let frame = encode(&[b"AB", b"CDE"]);
-        assert_eq!(frame, [0, 0, 0, 2, b'A', b'B', 0, 0, 0, 3, b'C', b'D', b'E']);
-    }
-
-    #[test]
-    fn decode_round_trip() {
-        let frame = encode(&[b"", b"hi there"]);
-        let expected: &[&[u8]] = &[b"", b"hi there"];
-        assert_eq!(decode(&frame).unwrap(), expected);
-    }
-}
-

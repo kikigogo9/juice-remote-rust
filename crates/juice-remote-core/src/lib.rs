@@ -1,2 +1,5 @@
+//! juice-remote-core: protocol data model and multipart codec.
+
 pub mod multipart;
-pub mod frame;
+
+pub use crate::multipart::MultipartError;

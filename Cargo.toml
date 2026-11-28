@@ -1,9 +1,5 @@
 [workspace]
-members = [
-    "crates/juice-remote-core",
-    "crates/juice-remote",
-]
-resolver = "3"
+members = ["crates/juice-remote-core", "crates/juice-remote"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"

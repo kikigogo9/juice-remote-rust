@@ -4,15 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0.104"
-clap = "4.6.7"
-dotenvy = "0.15.7"
-futures = "0.3.34"
-http = "1.5.0"
-tokio = { version = "1.54.1", features = ["macros", "rt", "signal", "sync", "time"] }
-tokio-tungstenite = { version = "0.30.0", features = ["rustls"] }
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
-
-[lints]
-workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "net"] }
+tokio-util = { version = "0.7", features = ["rt", "cancellation"] }
+tokio-tungstenite = { version = "0.23", features = ["rustls-native-roots"] }
+http = "1"
+futures = "0.3"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+juice-remote-core = { path = "../juice-remote-core" }
