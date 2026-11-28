@@ -4,3 +4,4 @@ pub mod frame;
 pub mod multipart;
 pub mod registry;
 pub mod task;
+pub mod topic;
