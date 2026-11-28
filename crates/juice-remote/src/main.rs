@@ -21,9 +21,12 @@ impl Task for Ping {
 async fn main() -> Result<(), Box<dyn Error>> {
     dotenvy::dotenv().ok();
 
-    let name = std::env::var("JUICE_REMOTE_NAME")?;
-    let edge_url = std::env::var("JUICE_REMOTE_EDGE_URL")?;
-    let token = std::env::var("JUICE_REMOTE_EDGE_TOKEN")?;
+    let cli = Cli::parse();
+    let file = std::fs::read_to_string("remote.toml").ok();
+    let resolved = RemoteConfig::resolve(&cli, file.as_deref()).map_err(|e: MissingConfig| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    })?;
 
     let mut remote = RemoteService::new(resolved.name, resolved.edge_url, resolved.api_token);
 
