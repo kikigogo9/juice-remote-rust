@@ -77,5 +77,4 @@ milestone's learning notes.
 
 ## License
 
-MIT. See `LICENSE` if present; otherwise this is an internal learning
-project.
+MIT. See `LICENSE`.
