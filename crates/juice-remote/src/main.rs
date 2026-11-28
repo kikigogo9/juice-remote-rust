@@ -1,8 +1,8 @@
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
 
-use juice_remote_core::task::Task;
 use juice_remote::remote::RemoteService;
+use juice_remote_core::task::Task;
 
 #[derive(Debug, serde::Deserialize)]
 struct Ping {
@@ -23,11 +23,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let edge_url = std::env::var("JUICE_REMOTE_EDGE_URL")?;
     let token = std::env::var("JUICE_REMOTE_EDGE_TOKEN")?;
 
-    let mut remote = RemoteService::new(
-        name,
-        edge_url,
-        token,
-    );
+    let mut remote = RemoteService::new(name, edge_url, token);
 
     remote.register::<Ping, _>(|task| {
         println!("Received: {}", task.message);

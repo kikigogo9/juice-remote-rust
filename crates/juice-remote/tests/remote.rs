@@ -7,9 +7,7 @@ use tokio_tungstenite::tungstenite::Message;
 #[tokio::test]
 async fn test_connection() {
     // Start a local TCP server on a random available port.
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 
     let address = listener.local_addr().unwrap();
 
@@ -25,8 +23,7 @@ async fn test_connection() {
 
         match msg {
             Message::Text(text) => {
-                let announcement: serde_json::Value =
-                    serde_json::from_str(text.as_str()).unwrap();
+                let announcement: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
 
                 assert_eq!(announcement["name"], "test-remote");
             }
@@ -34,9 +31,7 @@ async fn test_connection() {
         }
 
         // Accept the remote.
-        ws.send(Message::Text(
-            r#"{"accepted":true}"#.into()
-        ))
+        ws.send(Message::Text(r#"{"accepted":true}"#.into()))
             .await
             .unwrap();
 
@@ -45,18 +40,11 @@ async fn test_connection() {
     });
 
     // Your actual client.
-    let remote = RemoteService::new(
-        "test-remote",
-        format!("ws://{address}"),
-        "test-token",
-    );
+    let remote = RemoteService::new("test-remote", format!("ws://{address}"), "test-token");
 
     let shutdown = tokio_util::sync::CancellationToken::new();
 
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        remote.run(shutdown),
-    )
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), remote.run(shutdown))
         .await
         .unwrap();
 

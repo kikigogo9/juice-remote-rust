@@ -3,8 +3,6 @@
 //! A frame is a sequence of parts; each part is a 4-byte big-endian length prefix
 //! followed by that many bytes.
 
-use crate::MultipartError;
-
 /// Pack parts into one frame: for each part, u32_be(len) ++ part.
 pub fn encode(parts: &[&[u8]]) -> Vec<u8> {
     let total: usize = parts.iter().map(|p| p.len() + 4).sum();
@@ -17,12 +15,20 @@ pub fn encode(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 /// Inverse of `encode`; each part is copied out.
+///
+/// # Errors
+///
+/// Returns `Err(MultipartError::TruncatedPrefix)` if the frame ends before a
+/// complete 4-byte length prefix, or `Err(MultipartError::PartOverrunsFrame)`
+/// if a part's declared length exceeds the remaining bytes in the frame.
 pub fn decode_owned(frame: &[u8]) -> Result<Vec<Vec<u8>>, MultipartError> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
     let mut offset: usize = 0;
 
     while offset < frame.len() {
-        let prefix_end = offset.checked_add(4).ok_or(MultipartError::TruncatedPrefix)?;
+        let prefix_end = offset
+            .checked_add(4)
+            .ok_or(MultipartError::TruncatedPrefix)?;
         if prefix_end > frame.len() {
             return Err(MultipartError::TruncatedPrefix);
         }
@@ -34,7 +40,9 @@ pub fn decode_owned(frame: &[u8]) -> Result<Vec<Vec<u8>>, MultipartError> {
             frame[offset + 3],
         ]) as usize;
 
-        let part_end = prefix_end.checked_add(len).ok_or(MultipartError::PartOverrunsFrame)?;
+        let part_end = prefix_end
+            .checked_add(len)
+            .ok_or(MultipartError::PartOverrunsFrame)?;
         if part_end > frame.len() {
             return Err(MultipartError::PartOverrunsFrame);
         }
@@ -46,12 +54,20 @@ pub fn decode_owned(frame: &[u8]) -> Result<Vec<Vec<u8>>, MultipartError> {
 }
 
 /// Inverse of `encode`. Zero-copy: returned slices borrow from `frame`.
+///
+/// # Errors
+///
+/// Returns `Err(MultipartError::TruncatedPrefix)` if the frame ends before a
+/// complete 4-byte length prefix, or `Err(MultipartError::PartOverrunsFrame)`
+/// if a part's declared length exceeds the remaining bytes in the frame.
 pub fn decode<'a>(frame: &'a [u8]) -> Result<Vec<&'a [u8]>, MultipartError> {
     let mut parts: Vec<&'a [u8]> = Vec::new();
     let mut offset: usize = 0;
 
     while offset < frame.len() {
-        let prefix_end = offset.checked_add(4).ok_or(MultipartError::TruncatedPrefix)?;
+        let prefix_end = offset
+            .checked_add(4)
+            .ok_or(MultipartError::TruncatedPrefix)?;
         if prefix_end > frame.len() {
             return Err(MultipartError::TruncatedPrefix);
         }
@@ -63,7 +79,9 @@ pub fn decode<'a>(frame: &'a [u8]) -> Result<Vec<&'a [u8]>, MultipartError> {
             frame[offset + 3],
         ]) as usize;
 
-        let part_end = prefix_end.checked_add(len).ok_or(MultipartError::PartOverrunsFrame)?;
+        let part_end = prefix_end
+            .checked_add(len)
+            .ok_or(MultipartError::PartOverrunsFrame)?;
         if part_end > frame.len() {
             return Err(MultipartError::PartOverrunsFrame);
         }
