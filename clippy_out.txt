@@ -1,0 +1,242 @@
+    Checking juice-remote v0.1.0 (C:\Users\Kiki\Documents\GitHub\juice-remote-rust\crates\juice-remote)
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\channel.rs:25:1
+   |
+25 | / pub async fn write_pump<S>(
+26 | |     mut sink: S,
+27 | |     mut commands: UnboundedReceiver<WriterCommand>,
+28 | | ) -> Result<(), RemoteError>
+29 | | where
+30 | |     S: futures::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+   | |_____________________________________________________________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+   = note: `-D clippy::missing-errors-doc` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::missing_errors_doc)]`
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\channel.rs:28:6
+   |
+28 | ) -> Result<(), RemoteError>
+   |      ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+   = note: `-D clippy::result-large-err` implied by `-D clippy::all`
+   = help: to override `-D clippy::all` add `#[allow(clippy::result_large_err)]`
+
+error: useless conversion to the same type: `std::string::String`
+  --> crates\juice-remote\src\channel.rs:35:41
+   |
+35 |                 sink.send(Message::Text(text.into())).await?;
+   |                                         ^^^^^^^^^^^ help: consider removing `.into()`: `text`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#useless_conversion
+   = note: `-D clippy::useless-conversion` implied by `-D clippy::all`
+   = help: to override `-D clippy::all` add `#[allow(clippy::useless_conversion)]`
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\channel.rs:50:1
+   |
+50 | / pub async fn send_text(
+51 | |     writer_tx: &UnboundedSender<WriterCommand>,
+52 | |     text: String,
+53 | | ) -> Result<(), RemoteError> {
+   | |____________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\channel.rs:53:6
+   |
+53 | ) -> Result<(), RemoteError> {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\channel.rs:60:1
+   |
+60 | pub async fn send_flush(writer_tx: &UnboundedSender<WriterCommand>) -> Result<(), RemoteError> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\channel.rs:60:72
+   |
+60 | pub async fn send_flush(writer_tx: &UnboundedSender<WriterCommand>) -> Result<(), RemoteError> {
+   |                                                                        ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\remote.rs:45:5
+   |
+45 | /     pub fn register<T, F>(&mut self, handler: F) -> Result<(), RegistryError>
+46 | |     where
+47 | |         T: Task + Send + Sync + 'static,
+48 | |         F: Fn(T) -> Result<serde_json::Value, TaskError> + Send + Sync + 'static,
+   | |_________________________________________________________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\remote.rs:53:5
+   |
+53 | /     pub fn register_async<T, F, Fut>(&mut self, handler: F) -> Result<(), RegistryError>
+54 | |     where
+55 | |         T: Task + Send + Sync + 'static,
+56 | |         F: Fn(T) -> Fut + Send + Sync + 'static,
+57 | |         Fut: std::future::Future<Output = Result<serde_json::Value, TaskError>> + Send + 'static,
+   | |_________________________________________________________________________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\remote.rs:62:5
+   |
+62 |     pub async fn run(self, shutdown: CancellationToken) -> Result<(), RemoteError> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\remote.rs:62:60
+   |
+62 |     pub async fn run(self, shutdown: CancellationToken) -> Result<(), RemoteError> {
+   |                                                            ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\remote.rs:82:6
+   |
+82 | ) -> Result<(), RemoteError> {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+
+error: redundant closure
+  --> crates\juice-remote\src\remote.rs:98:18
+   |
+98 |         .map_err(|e| RemoteError::Websocket(e))?;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the tuple variant itself: `RemoteError::Websocket`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#redundant_closure
+   = note: `-D clippy::redundant-closure` implied by `-D clippy::all`
+   = help: to override `-D clippy::all` add `#[allow(clippy::redundant_closure)]`
+
+error: useless conversion to the same type: `std::string::String`
+  --> crates\juice-remote\src\remote.rs:96:29
+   |
+96 |         .send(Message::Text(announce_json.into()))
+   |                             ^^^^^^^^^^^^^^^^^^^^ help: consider removing `.into()`: `announce_json`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#useless_conversion
+
+error: redundant closure
+   --> crates\juice-remote\src\remote.rs:102:18
+    |
+102 |         .map_err(|e| RemoteError::Websocket(e))?;
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the tuple variant itself: `RemoteError::Websocket`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#redundant_closure
+
+error: redundant closure
+   --> crates\juice-remote\src\remote.rs:108:73
+    |
+108 |                 Some(serde_json::from_str::<Ack>(text.as_str()).map_err(|e| RemoteError::Json(e))?)
+    |                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the tuple variant itself: `RemoteError::Json`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#redundant_closure
+
+error: redundant pattern matching
+   --> crates\juice-remote\src\remote.rs:147:27
+    |
+147 |                 while let Some(_) = children.join_next().await {}
+    |                           ^^^^^^^
+    |
+    = note: this will change drop order of the result, as well as all temporaries
+    = note: add `#[allow(clippy::redundant_pattern_matching)]` if this is important
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#redundant_pattern_matching
+    = note: `-D clippy::redundant-pattern-matching` implied by `-D clippy::all`
+    = help: to override `-D clippy::all` add `#[allow(clippy::redundant_pattern_matching)]`
+help: consider using `is_some()`
+    |
+147 -                 while let Some(_) = children.join_next().await {}
+147 +                 while children.join_next().await.is_some() {}
+    |
+
+error: redundant pattern matching
+   --> crates\juice-remote\src\remote.rs:191:15
+    |
+191 |     while let Some(_) = children.join_next().await {}
+    |               ^^^^^^^
+    |
+    = note: this will change drop order of the result, as well as all temporaries
+    = note: add `#[allow(clippy::redundant_pattern_matching)]` if this is important
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#redundant_pattern_matching
+help: consider using `is_some()`
+    |
+191 -     while let Some(_) = children.join_next().await {}
+191 +     while children.join_next().await.is_some() {}
+    |
+
+error: docs for function returning `Result` missing `# Errors` section
+  --> crates\juice-remote\src\ws.rs:9:1
+   |
+ 9 | / pub async fn connect(
+10 | |     edge_url: &str,
+11 | |     path: &str,
+12 | |     token: &str,
+13 | |     max_message_size: usize,
+14 | | ) -> Result<Socket, RemoteError> {
+   | |________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#missing_errors_doc
+
+error: the `Err`-variant returned from this function is very large
+  --> crates\juice-remote\src\ws.rs:14:6
+   |
+14 | ) -> Result<Socket, RemoteError> {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: crates\juice-remote\src\error.rs:14:5
+   |
+14 |     Websocket(#[from] tokio_tungstenite::tungstenite::Error),
+   |     -------------------------------------------------------- the largest variant contains at least 136 bytes
+   |
+   = help: try reducing the size of `error::RemoteError`, for example by boxing large elements or replacing it with `Box<error::RemoteError>`
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#result_large_err
+
+error: could not compile `juice-remote` (lib) due to 20 previous errors

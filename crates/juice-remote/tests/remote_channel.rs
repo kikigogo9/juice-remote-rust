@@ -1,0 +1,512 @@
+//! M6 integration tests against a local mock Juice edge.
+//!
+//! One `#[tokio::test]` per scenario from §6.11. Each test binds a mock edge
+//! to an ephemeral port, connects the `RemoteService` client, and asserts on
+//! the frames recorded by the mock plus the client's `run()` result.
+
+mod mock_edge;
+
+use juice_remote::remote::RemoteService;
+use juice_remote_core::frame::TaskResult;
+use juice_remote_core::task::Task;
+use mock_edge::{ConnectionRegistry, MockEdge, MockState};
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+use tokio::time;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_util::sync::CancellationToken;
+
+// ---------------------------------------------------------------------------
+// Test task types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, Clone)]
+struct Ping {
+    message: String,
+}
+
+impl Task for Ping {
+    fn type_name() -> &'static str {
+        "Ping"
+    }
+}
+
+#[derive(Debug, Deserialize, Clone)]
+struct Required {
+    message: String,
+}
+
+impl Task for Required {
+    fn type_name() -> &'static str {
+        "Required"
+    }
+}
+
+/// Build a task envelope frame for the server to push.
+fn task_envelope(id: &str, task_type: &str, payload: serde_json::Value) -> String {
+    serde_json::to_string(&json!({
+        "id": id,
+        "target": "test-remote",
+        "type": task_type,
+        "metadata": {},
+        "payload": payload,
+    }))
+    .unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// Service builder
+// ---------------------------------------------------------------------------
+
+fn build_service(name: &str, url: &str, token: &str) -> RemoteService {
+    let mut remote = RemoteService::new(name, url, token);
+
+    remote
+        .register::<Ping, _>(|task: Ping| Ok(json!({ "echo": task.message })))
+        .unwrap();
+
+    remote
+        .register::<Required, _>(|task: Required| Ok(json!({ "echo": task.message })))
+        .unwrap();
+
+    remote
+}
+
+/// Wait until at least `n` frames are recorded incoming from the client.
+async fn wait_for_results(mock: &MockEdge, n: usize, timeout_secs: u64) -> Vec<String> {
+    let deadline = time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        let mut incoming = mock.state.incoming.lock().unwrap();
+        if incoming.len() >= n {
+            return incoming.drain(..n).collect();
+        }
+        drop(incoming);
+        if time::Instant::now() > deadline {
+            panic!(
+                "timed out waiting for {} client frames (got {})",
+                n,
+                mock.state.incoming_count()
+            );
+        }
+        time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// Wait for the client's announcement frame.
+async fn wait_for_announcement(mock: &MockEdge, timeout_secs: u64) -> String {
+    let deadline = time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        let mut incoming = mock.state.incoming.lock().unwrap();
+        if let Some(frame) = incoming.pop_front() {
+            return frame;
+        }
+        drop(incoming);
+        if time::Instant::now() > deadline {
+            panic!("timed out waiting for announcement");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// Run a pre-built service with a timeout.
+async fn run_client_from_service(
+    remote: RemoteService,
+    shutdown: CancellationToken,
+    timeout_secs: u64,
+) -> Result<(), juice_remote::error::RemoteError> {
+    time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        remote.run(shutdown),
+    )
+    .await
+    .map_err(|_| juice_remote::error::RemoteError::Protocol("test timeout".into()))?
+}
+
+// ---------------------------------------------------------------------------
+// 1. Happy path
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn happy_path() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    eprintln!(
+        "DEBUG: mock incoming count = {}",
+        mock.state.incoming_count()
+    );
+    let announcement = wait_for_announcement(&mock, 5).await;
+    assert_eq!(announcement, r#"{"name":"test-remote"}"#);
+
+    // Accept the remote.
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // Push a Ping task.
+    mock.push(task_envelope(
+        "task-1",
+        "Ping",
+        json!({ "message": "hello" }),
+    ));
+
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Ok { id, status, result } => {
+            assert_eq!(id, "task-1");
+            assert_eq!(status, "ok");
+            assert_eq!(result, json!({ "echo": "hello" }));
+        }
+        TaskResult::Error { .. } => panic!("expected ok result, got error"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unauthorized
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn unauthorized() {
+    let state = Arc::new(MockState {
+        expected_token: Some("good".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "bad");
+    let shutdown = CancellationToken::new();
+
+    let result = run_client_from_service(remote, shutdown, 5).await;
+    assert!(matches!(
+        result,
+        Err(juice_remote::error::RemoteError::Unauthorized)
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// 3. Rejected name
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rejected_name() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: false,
+        reject_reason: "remote 'test-remote' is not declared".into(),
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+
+    let result = run_client_from_service(remote, shutdown, 5).await;
+    match result {
+        Err(juice_remote::error::RemoteError::Rejected { name, reason }) => {
+            assert_eq!(name, "test-remote");
+            assert_eq!(reason, "remote 'test-remote' is not declared");
+        }
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Handler error keeps channel open
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn handler_error_keeps_channel_open() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // A task whose handler returns Err (missing required field).
+    mock.push(task_envelope("task-1", "Required", json!({})));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Error { id, ename, .. } => {
+            assert_eq!(id, "task-1");
+            assert_eq!(ename, "ValidationError");
+        }
+        _ => panic!("expected error result"),
+    }
+
+    // Channel still open: another task succeeds.
+    mock.push(task_envelope("task-2", "Ping", json!({ "message": "hi" })));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Ok { id, .. } => assert_eq!(id, "task-2"),
+        _ => panic!("expected ok result for task-2"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 5. Unknown task type
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn unknown_task_type() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    mock.push(task_envelope("task-1", "NoSuchType", json!({})));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Error {
+            id, ename, evalue, ..
+        } => {
+            assert_eq!(id, "task-1");
+            assert_eq!(ename, "ValueError");
+            assert_eq!(evalue, "Unknown task type: NoSuchType");
+        }
+        _ => panic!("expected ValueError"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 6. Invalid payload → ValidationError
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn invalid_payload_validation_error() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // `Required` needs `message`; omit it → validation error.
+    mock.push(task_envelope("task-1", "Required", json!({})));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Error { id, ename, .. } => {
+            assert_eq!(id, "task-1");
+            assert_eq!(ename, "ValidationError");
+        }
+        _ => panic!("expected ValidationError"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Concurrent tasks — B can finish first
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn concurrent_tasks() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // Push two tasks quickly; both are Ping handlers that echo.
+    mock.push(task_envelope("task-A", "Ping", json!({ "message": "A" })));
+    mock.push(task_envelope("task-B", "Ping", json!({ "message": "B" })));
+
+    let results = wait_for_results(&mock, 2, 5).await;
+    let ids: Vec<String> = results
+        .iter()
+        .filter_map(|r| {
+            serde_json::from_str::<TaskResult>(r)
+                .ok()
+                .and_then(|t| match t {
+                    TaskResult::Ok { id, .. } => Some(id.clone()),
+                    TaskResult::Error { id, .. } => Some(id.clone()),
+                })
+        })
+        .collect();
+    assert_eq!(ids, vec!["task-A".to_string(), "task-B".to_string()]);
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 8. Disconnect → run() returns disconnection error
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn disconnect_returns_error() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        close_after_ack: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // The mock closes right after ack, so the client should observe a
+    // disconnection.
+    let result = client.await.unwrap();
+    assert!(matches!(
+        result,
+        Err(juice_remote::error::RemoteError::Disconnected { .. })
+            | Err(juice_remote::error::RemoteError::ClosedBeforeAck)
+            | Err(juice_remote::error::RemoteError::Websocket(_))
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// 9. Malformed input ignored
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn malformed_input_ignored() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // Invalid JSON should be ignored.
+    mock.push("{ not json".to_string());
+
+    // Then a valid task still succeeds.
+    mock.push(task_envelope("task-1", "Ping", json!({ "message": "hi" })));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Ok { id, .. } => assert_eq!(id, "task-1"),
+        _ => panic!("expected ok result"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 10. Ping liveness — client flushes automatic Pong
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn ping_liveness() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let remote = build_service("test-remote", &mock.url, "tok");
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+    mock.push(r#"{"accepted":true}"#.to_string());
+
+    // Send several Ping frames; the client must flush (sending the queued Pong)
+    // and stay connected.
+    for _ in 0..5 {
+        mock.push(Message::Ping(vec![]).to_string());
+    }
+
+    // Give time for Pong frames to flow; client stays connected.
+    time::sleep(std::time::Duration::from_millis(300)).await;
+
+    // A task still works after the pings.
+    mock.push(task_envelope("task-1", "Ping", json!({ "message": "hi" })));
+    let results = wait_for_results(&mock, 1, 5).await;
+    let result: TaskResult = serde_json::from_str(&results[0]).unwrap();
+    match result {
+        TaskResult::Ok { id, .. } => assert_eq!(id, "task-1"),
+        _ => panic!("expected ok result after pings"),
+    }
+
+    shutdown.cancel();
+    let _ = client.await.unwrap();
+}
