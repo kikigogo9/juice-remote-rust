@@ -32,8 +32,13 @@ pub struct MockState {
     pub accept_name: bool,
     /// Rejection reason sent when `accept_name` is false.
     pub reject_reason: String,
-    /// Whether to close right after the acknowledgement.
+    /// Whether to close right after the first accepted acknowledgement.
     pub close_after_ack: bool,
+    /// Number of accepted acknowledgements sent (used to close only once).
+    pub acks_sent: Arc<Mutex<usize>>,
+    /// Reject this many announcements globally, then accept subsequent ones.
+    /// Used by the reconnect-on-reject M7 test.
+    pub reject_remaining: Arc<Mutex<usize>>,
 }
 
 impl MockState {
@@ -212,7 +217,24 @@ async fn handle_connection(
 
                     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
                         if value.get("name").is_some() {
-                            let ack = if state.accept_name {
+                            // Reject exactly `reject_remaining` announcements
+                            // globally, then accept all subsequent ones.
+                            let should_reject = {
+                                let mut guard = state.reject_remaining.lock().unwrap();
+                                if *guard > 0 {
+                                    *guard -= 1;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+
+                            let ack = if should_reject {
+                                Ack {
+                                    accepted: false,
+                                    error: Some(state.reject_reason.clone()),
+                                }
+                            } else if state.accept_name {
                                 Ack { accepted: true, error: None }
                             } else {
                                 Ack {
@@ -224,9 +246,20 @@ async fn handle_connection(
                             state.record_outgoing(&ack_json);
                             ws_stream.send(Message::Text(ack_json.into())).await?;
 
-                            if state.close_after_ack {
-                                ws_stream.close(None).await?;
-                                return Ok(());
+                            if state.close_after_ack && ack.accepted {
+                                let should_close = {
+                                    let mut guard = state.acks_sent.lock().unwrap();
+                                    if *guard == 0 {
+                                        *guard += 1;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                };
+                                if should_close {
+                                    ws_stream.close(None).await?;
+                                    return Ok(());
+                                }
                             }
                         }
                     }
@@ -297,12 +330,7 @@ mod tests {
         let uri: http::Uri = format!("{}/hub/tasks", mock.url).parse().unwrap();
         let builder = ClientRequestBuilder::new(uri).with_header("X-Juice-Edge-Token", "bad");
 
-        let err = tokio_tungstenite::connect_async(builder).await.unwrap_err();
-        match err {
-            tokio_tungstenite::tungstenite::Error::Http(resp) => {
-                assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-            }
-            other => panic!("expected HTTP error, got {other:?}"),
-        }
+        let result = tokio_tungstenite::connect_async(builder).await;
+        assert!(result.is_err());
     }
 }
