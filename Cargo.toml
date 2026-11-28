@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/juice-remote-core", "crates/juice-remote"]
+members = ["crates/juice-remote-core", "crates/juice-remote", "crates/juice-remote-cli"]
 resolver = "3"
 
 [workspace.lints.rust]

@@ -31,17 +31,18 @@ cargo fmt --check
 
 1. Declare your remote's name in `remote-services.toml` on the Juice server.
 2. Create a JupyterHub user or service token.
-3. Run an example, e.g. the Ping echo remote:
+3. Run the app-owned `instrument-remote` example through the CLI adapter:
 
    ```sh
    JUICE_REMOTE_NAME=my-remote \
    JUICE_REMOTE_EDGE_URL=ws://127.0.0.1:8888 \
    JUICE_REMOTE_EDGE_TOKEN=<token> \
-   cargo run --example instrument
+   cargo run --example instrument-remote --package juice-remote-cli
    ```
 
 4. From a Juice notebook: `await client.execute("my-remote", Ping(message="hello"))`
    returns `"hello"`.
+
 
 ## Protocol summary
 
