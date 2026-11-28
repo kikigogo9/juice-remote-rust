@@ -4,6 +4,7 @@ pub mod channel;
 pub mod config;
 pub mod dispatch;
 pub mod error;
+pub mod reconnect;
 pub mod remote;
 pub mod ws;
 

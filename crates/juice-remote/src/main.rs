@@ -1,6 +1,8 @@
+use clap::Parser;
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
 
+use juice_remote::config::{Cli, MissingConfig, RemoteConfig};
 use juice_remote::remote::RemoteService;
 use juice_remote_core::task::Task;
 
@@ -23,7 +25,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let edge_url = std::env::var("JUICE_REMOTE_EDGE_URL")?;
     let token = std::env::var("JUICE_REMOTE_EDGE_TOKEN")?;
 
-    let mut remote = RemoteService::new(name, edge_url, token);
+    let mut remote = RemoteService::new(resolved.name, resolved.edge_url, resolved.api_token);
 
     remote.register::<Ping, _>(|task| {
         println!("Received: {}", task.message);
@@ -44,9 +46,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     });
 
     println!("Connecting to Juice...");
-
     remote.run(shutdown).await?;
-
     println!("Disconnected.");
 
     Ok(())
