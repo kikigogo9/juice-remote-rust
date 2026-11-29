@@ -14,7 +14,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signa
 tokio-util = "0.7"
 tracing-subscriber = "0.3"
 thiserror = "1.0"
-juice-remote = { path = "../juice-remote" }
+juice-remote = { path = "../juice-remote", version = "0.1.0" }
 
 [lints]
 workspace = true
@@ -22,5 +22,5 @@ workspace = true
 [dev-dependencies]
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
 futures = "0.3"
-juice-remote-core = { path = "../juice-remote-core" }
+juice-remote-core = { path = "../juice-remote-core", version = "0.1.0" }
 serde_json = "1.0"
