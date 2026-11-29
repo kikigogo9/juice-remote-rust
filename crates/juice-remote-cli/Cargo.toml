@@ -2,7 +2,9 @@
 name = "juice-remote-cli"
 version = "0.1.0"
 edition = "2024"
-
+description = "CLI adapter for application-owned juice-remote executables: argument parsing, config resolution, tracing, and Ctrl-C wiring."
+license = "MIT"
+repository = "https://github.com/kikigogo9/juice-remote-rust"
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 dotenvy = "0.15"

@@ -2,7 +2,9 @@
 name = "juice-remote"
 version = "0.1.0"
 edition = "2024"
-
+description = "Tokio runtime + public API for the Juice Remote Channel client: RemoteService, transport, reconnect, dispatch, events."
+license = "MIT"
+repository = "https://github.com/kikigogo9/juice-remote-rust"
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "net"] }
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
