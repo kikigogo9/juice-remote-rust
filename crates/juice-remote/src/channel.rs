@@ -12,6 +12,8 @@ pub enum WriterCommand {
     Text(String),
     /// Flush the sink so queued frames (e.g. an automatic Pong) go out.
     Flush,
+    /// Send a keepalive WebSocket Ping frame.
+    Ping,
     /// Send a close frame and shut down the writer task.
     Close,
 }
@@ -47,6 +49,9 @@ where
             }
             WriterCommand::Flush => {
                 sink.flush().await?;
+            }
+            WriterCommand::Ping => {
+                sink.send(Message::Ping(Vec::new())).await?;
             }
             WriterCommand::Close => {
                 sink.close().await?;

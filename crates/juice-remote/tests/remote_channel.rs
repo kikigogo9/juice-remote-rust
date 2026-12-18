@@ -4,6 +4,8 @@
 //! to an ephemeral port, connects the `RemoteService` client, and asserts on
 //! the frames recorded by the mock plus the client's `run()` result.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod mock_edge;
 
 use juice_remote::config::RemoteConfig;
@@ -78,11 +80,13 @@ fn build_service(name: &str, url: &str, token: &str) -> RemoteService {
 async fn wait_for_results(mock: &MockEdge, n: usize, timeout_secs: u64) -> Vec<String> {
     let deadline = time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     loop {
-        let mut incoming = mock.state.incoming.lock().unwrap();
-        if incoming.len() >= n {
-            return incoming.drain(..n).collect();
+        let ready = {
+            let mut incoming = mock.state.incoming.lock().unwrap();
+            (incoming.len() >= n).then(|| incoming.drain(..n).collect())
+        };
+        if let Some(frames) = ready {
+            return frames;
         }
-        drop(incoming);
         if time::Instant::now() > deadline {
             panic!(
                 "timed out waiting for {} client frames (got {})",
@@ -98,11 +102,10 @@ async fn wait_for_results(mock: &MockEdge, n: usize, timeout_secs: u64) -> Vec<S
 async fn wait_for_announcement(mock: &MockEdge, timeout_secs: u64) -> String {
     let deadline = time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     loop {
-        let mut incoming = mock.state.incoming.lock().unwrap();
-        if let Some(frame) = incoming.pop_front() {
+        let frame = mock.state.incoming.lock().unwrap().pop_front();
+        if let Some(frame) = frame {
             return frame;
         }
-        drop(incoming);
         if time::Instant::now() > deadline {
             panic!("timed out waiting for announcement");
         }
@@ -245,6 +248,64 @@ async fn handler_error_keeps_channel_open() {
 }
 
 // ---------------------------------------------------------------------------
+// 4b. Handler panic → `Panic` error frame, channel stays open
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, Clone)]
+struct Boom {}
+
+impl Task for Boom {
+    fn type_name() -> &'static str {
+        "Boom"
+    }
+}
+
+#[tokio::test]
+async fn handler_panic_becomes_error_frame() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        accept_name: true,
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let mut remote = build_service("test-remote", &mock.url, "tok");
+    remote.register::<Boom, _>(|_| panic!("kaboom")).unwrap();
+    let shutdown = CancellationToken::new();
+    let shutdown_clone = shutdown.clone();
+    let client = tokio::spawn(async move { remote.run(shutdown_clone).await });
+
+    wait_for_announcement(&mock, 5).await;
+
+    mock.push(task_envelope("task-boom", "Boom", json!({})));
+    mock.push(task_envelope(
+        "task-ok",
+        "Ping",
+        json!({ "message": "still up" }),
+    ));
+
+    let results: Vec<TaskResult> = wait_for_results(&mock, 2, 5)
+        .await
+        .iter()
+        .map(|r| serde_json::from_str(r).unwrap())
+        .collect();
+    assert!(results.iter().any(|r| matches!(
+        r,
+        TaskResult::Error { id, ename, evalue, .. }
+            if id == "task-boom" && ename == "Panic" && evalue == "kaboom"
+    )));
+    assert!(
+        results
+            .iter()
+            .any(|r| matches!(r, TaskResult::Ok { id, .. } if id == "task-ok"))
+    );
+
+    shutdown.cancel();
+    client.await.unwrap().unwrap();
+}
+
+// ---------------------------------------------------------------------------
 // 5. Unknown task type
 // ---------------------------------------------------------------------------
 
@@ -348,12 +409,9 @@ async fn concurrent_tasks() {
     let ids: Vec<String> = results
         .iter()
         .filter_map(|r| {
-            serde_json::from_str::<TaskResult>(r)
-                .ok()
-                .and_then(|t| match t {
-                    TaskResult::Ok { id, .. } => Some(id),
-                    TaskResult::Error { id, .. } => Some(id),
-                })
+            serde_json::from_str::<TaskResult>(r).ok().map(|t| match t {
+                TaskResult::Ok { id, .. } | TaskResult::Error { id, .. } => id,
+            })
         })
         .collect();
     assert_eq!(ids.len(), 2);
@@ -550,7 +608,6 @@ async fn reconnect_on_reject() {
         reconnect: juice_remote::config::ReconnectConfig {
             enabled: true,
             on_reject: true,
-            ..Default::default()
         },
         ..Default::default()
     };

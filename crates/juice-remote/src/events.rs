@@ -29,7 +29,7 @@ impl Publisher {
     /// Create a new publisher for the given edge URL and token.
     pub fn new(edge_url: String, token: String, max_message_size: usize) -> Self {
         Self {
-            edge_url,
+            edge_url: edge_url.trim_end_matches('/').to_string(),
             token,
             max_message_size,
         }
@@ -115,7 +115,7 @@ impl Subscriber {
     /// Create a new subscriber for the given edge URL and token.
     pub fn new(edge_url: String, token: String, max_message_size: usize) -> Self {
         Self {
-            edge_url,
+            edge_url: edge_url.trim_end_matches('/').to_string(),
             token,
             max_message_size,
             subscriptions: HashMap::new(),
@@ -148,96 +148,82 @@ impl Subscriber {
         Ok(())
     }
 
-    /// Read frames until one matches a registered subscription, then decode
-    /// it as `T`. Transparently reconnects on connection drop; subscriptions
-    /// persist.
+    /// Read frames until one addressed to `T` (topic `T::name().` or
+    /// `T::name().<topic>.`) arrives, then decode it as `T`. Frames for other
+    /// event types are skipped. Transparently reconnects when an established
+    /// connection drops; subscriptions persist.
     ///
     /// # Errors
     ///
-    /// Returns `RemoteError` on auth/transport failure, or `RemoteError::Disconnected`
-    /// if the connection closes without a matching frame.
+    /// Returns `RemoteError::Protocol` if `T` was never subscribed or a
+    /// matching frame carries invalid event JSON, and the connect error
+    /// (`Unauthorized`, `Websocket`, …) if (re)connecting fails.
     #[allow(clippy::result_large_err)]
     pub async fn get<T: Event + for<'de> serde::Deserialize<'de>>(
         &mut self,
     ) -> Result<T, RemoteError> {
+        let name = T::name();
+        if !self.subscriptions.values().any(|n| n == name) {
+            return Err(RemoteError::Protocol(format!(
+                "get::<{name}>() called without subscribing to {name}"
+            )));
+        }
         loop {
-            match self.next_matching::<T>().await {
-                Ok(event) => return Ok(event),
+            let socket = match &mut self.conn {
+                Some(socket) => socket,
+                None => self.conn.insert(
+                    connect(
+                        &self.edge_url,
+                        "/hub/sub",
+                        &self.token,
+                        self.max_message_size,
+                    )
+                    .await?,
+                ),
+            };
+            match next_matching::<T>(socket, name).await {
                 // Transparent reconnect: drop the connection and retry.
-                Err(RemoteError::Disconnected(_)) | Err(RemoteError::Websocket(_)) => {
-                    self.conn = None;
-                    continue;
-                }
-                Err(e) => return Err(e),
+                Err(RemoteError::Disconnected(_) | RemoteError::Websocket(_)) => self.conn = None,
+                other => return other,
             }
         }
-    }
-
-    #[allow(clippy::result_large_err)]
-    async fn next_matching<T: Event + for<'de> serde::Deserialize<'de>>(
-        &mut self,
-    ) -> Result<T, RemoteError> {
-        // Subscriptions don't change mid-get; snapshot before the mutable
-        // socket borrow below.
-        let subs: Vec<(Vec<u8>, String)> = self.subscriptions.clone().into_iter().collect();
-        let socket = self.ensure_connected().await?;
-        // WebSocketStream is itself a Stream; no split needed for read-only use.
-        futures::pin_mut!(socket);
-        while let Some(message) = socket.next().await {
-            let message = message.map_err(RemoteError::Websocket)?;
-            match message {
-                Message::Binary(bytes) => {
-                    let parts = match decode(&bytes) {
-                        Ok(p) => p,
-                        Err(_) => continue, // truncated/malformed multipart: skip
-                    };
-                    if parts.is_empty() {
-                        continue; // empty frame: skip
-                    }
-                    let topic = parts[0];
-                    let matched = subs.iter().find(|(_, name)| topic_matches(topic, name));
-                    let Some(_matched) = matched else {
-                        continue; // unmatched topic: skip
-                    };
-                    if parts.len() < 2 {
-                        continue; // no event body: skip
-                    }
-                    let event: T = serde_json::from_slice(parts[1])
-                        .map_err(|e| RemoteError::Protocol(format!("invalid event JSON: {e}")))?;
-                    return Ok(event);
-                }
-                Message::Text(_) => continue, // stray text frames ignored
-                Message::Ping(_) => {
-                    // Tungstenite answers Ping with a queued Pong on the next
-                    // write/flush; read-only subscriber needs no action.
-                }
-                Message::Pong(_) => {}
-                Message::Close(_) => return Err(RemoteError::Disconnected("server closed".into())),
-                Message::Frame(_) => continue,
-            }
-        }
-        Err(RemoteError::Disconnected("stream ended".into()))
-    }
-
-    #[allow(clippy::result_large_err, clippy::expect_used)]
-    async fn ensure_connected(&mut self) -> Result<&mut Socket, RemoteError> {
-        if self.conn.is_none() {
-            let socket = connect(
-                &self.edge_url,
-                "/hub/sub",
-                &self.token,
-                self.max_message_size,
-            )
-            .await?;
-            self.conn = Some(socket);
-        }
-        Ok(self.conn.as_mut().expect("socket just set"))
     }
 
     /// Close the current connection (if any).
     pub fn close(&mut self) {
         self.conn = None;
     }
+}
+
+/// Read `socket` until a frame addressed to event type `name` arrives and
+/// decode its body as `T`.
+#[allow(clippy::result_large_err)]
+async fn next_matching<T: for<'de> serde::Deserialize<'de>>(
+    socket: &mut Socket,
+    name: &str,
+) -> Result<T, RemoteError> {
+    while let Some(message) = socket.next().await {
+        match message.map_err(RemoteError::Websocket)? {
+            Message::Binary(bytes) => {
+                // Truncated/malformed multipart, empty frame, unmatched topic,
+                // or no event body: skip.
+                let Ok(parts) = decode(&bytes) else { continue };
+                let [topic, body, ..] = parts.as_slice() else {
+                    continue;
+                };
+                if !topic_matches(topic, name) {
+                    continue;
+                }
+                return serde_json::from_slice(body)
+                    .map_err(|e| RemoteError::Protocol(format!("invalid event JSON: {e}")));
+            }
+            // Stray text frames ignored. Tungstenite flushes the automatic
+            // Pong for a Ping during the next read.
+            Message::Text(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+            Message::Close(_) => return Err(RemoteError::Disconnected("server closed".into())),
+        }
+    }
+    Err(RemoteError::Disconnected("stream ended".into()))
 }
 
 impl Drop for Subscriber {

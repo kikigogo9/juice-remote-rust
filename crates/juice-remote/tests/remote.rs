@@ -1,5 +1,12 @@
+//! Minimal handshake test against a raw WebSocket server.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use futures::{SinkExt, StreamExt};
+use juice_remote::RemoteError;
+use juice_remote::config::{ReconnectConfig, RemoteConfig};
 use juice_remote::remote::RemoteService;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -55,4 +62,47 @@ async fn test_connection() {
     remote.run(shutdown).await.unwrap();
 
     server.await.unwrap();
+}
+
+/// A server that acknowledges and then stops reading never answers the
+/// client's keepalive Ping; the client must give up after `ping_timeout`
+/// instead of hanging on a half-open connection.
+#[tokio::test]
+async fn keepalive_detects_unresponsive_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        let _announcement = ws.next().await;
+        ws.send(Message::Text(r#"{"accepted":true}"#.into()))
+            .await
+            .unwrap();
+        // Hold the socket open without reading: no Pong is ever sent.
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        drop(ws);
+    });
+
+    let config = RemoteConfig {
+        ping_interval: Duration::from_millis(100),
+        ping_timeout: Duration::from_millis(200),
+        reconnect: ReconnectConfig {
+            enabled: false,
+            on_reject: false,
+        },
+        ..Default::default()
+    };
+    let remote =
+        RemoteService::new("test-remote", format!("ws://{address}"), "tok").with_config(config);
+
+    let result = tokio::time::timeout(Duration::from_secs(3), remote.run(CancellationToken::new()))
+        .await
+        .expect("client must not hang on an unresponsive server");
+    match result {
+        Err(RemoteError::Disconnected(reason)) => assert!(reason.contains("pong"), "{reason}"),
+        other => panic!("expected ping-timeout disconnect, got {other:?}"),
+    }
+
+    server.abort();
 }

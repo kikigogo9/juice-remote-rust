@@ -156,7 +156,10 @@ pub fn load() -> Result<CliConfig, CliError> {
 /// Returns [`CliError::Runtime`] for a terminal runtime error (exit code 1)
 /// and [`CliError::Join`] if the service task panics.
 pub async fn run(service: RemoteService) -> Result<(), CliError> {
-    let _ = tracing_subscriber::fmt().try_init();
+    // Diagnostics go to stderr; stdout stays free for the application.
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .try_init();
 
     let shutdown = CancellationToken::new();
     let shutdown_clone = shutdown.clone();
@@ -242,8 +245,10 @@ impl Env {
     }
 }
 
-/// Contents of an optional `remote.toml` file. Every field is optional.
+/// Contents of an optional `remote.toml` file. Every field is optional;
+/// unknown keys are rejected so a typo cannot silently fall back to a default.
 #[derive(Debug, Default, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 struct TomlConfig {
     name: Option<String>,
     edge_url: Option<String>,
@@ -263,9 +268,11 @@ struct TomlConfig {
 ///
 /// All missing required values are collected and reported together.
 pub(crate) fn resolve(cli: &Cli, env: &Env, toml: Option<&str>) -> Result<CliConfig, CliError> {
-    let toml: TomlConfig = toml
-        .and_then(|s| toml::from_str(s).ok())
-        .unwrap_or_default();
+    let toml: TomlConfig = match toml {
+        Some(text) => toml::from_str(text)
+            .map_err(|e| CliError::Config(format!("invalid remote.toml: {e}")))?,
+        None => TomlConfig::default(),
+    };
 
     let mut missing = Vec::new();
 
@@ -312,10 +319,7 @@ pub(crate) fn resolve(cli: &Cli, env: &Env, toml: Option<&str>) -> Result<CliCon
         )));
     }
 
-    let edge_url = edge_url_raw
-        .strip_suffix('/')
-        .unwrap_or(edge_url_raw)
-        .to_string();
+    let edge_url = edge_url_raw.trim_end_matches('/').to_string();
 
     let reconnect = resolve_reconnect(cli, env, &toml)?;
     let remote = RemoteConfig {
@@ -341,19 +345,21 @@ pub(crate) fn resolve(cli: &Cli, env: &Env, toml: Option<&str>) -> Result<CliCon
     })
 }
 
-/// Validate that the edge URL uses the `ws` or `wss` scheme.
+/// Validate that the edge URL parses, uses the `ws` or `wss` scheme, and
+/// names a host.
 fn validate_edge_url(raw: &str) -> Result<(), CliError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if raw.is_empty() {
         return Ok(()); // reported as missing by the caller
     }
-    if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
-        Ok(())
-    } else {
-        Err(CliError::Config(format!(
-            "invalid edge URL {raw:?}: must use ws:// or wss://"
-        )))
+    let invalid = |why: &str| CliError::Config(format!("invalid edge URL {raw:?}: {why}"));
+    let uri: http::Uri = raw.parse().map_err(|e| invalid(&format!("{e}")))?;
+    if !matches!(uri.scheme_str(), Some("ws" | "wss")) {
+        return Err(invalid("must use ws:// or wss://"));
     }
+    if uri.host().is_none_or(str::is_empty) {
+        return Err(invalid("missing host"));
+    }
+    Ok(())
 }
 
 /// Resolve the reconnect policy: CLI > environment > `remote.toml` > default.
@@ -627,9 +633,39 @@ reconnect_on_reject = false
     fn trailing_slash_stripped_from_edge_url() {
         let mut c = cli();
         c.name = Some("n".into());
-        c.edge_url = Some("ws://example.com/".into());
+        c.edge_url = Some("ws://example.com//".into());
         c.token = Some("t".into());
         let r = resolve(&c, &env(), None).unwrap();
         assert_eq!(r.edge_url, "ws://example.com");
+    }
+
+    fn complete_cli() -> Cli {
+        let mut c = cli();
+        c.name = Some("n".into());
+        c.edge_url = Some("ws://example.com".into());
+        c.token = Some("t".into());
+        c
+    }
+
+    #[test]
+    fn malformed_toml_is_config_error() {
+        let err = resolve(&complete_cli(), &env(), Some("no_reconnect = ")).unwrap_err();
+        assert!(matches!(err, CliError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn mistyped_toml_key_is_config_error() {
+        let err = resolve(&complete_cli(), &env(), Some("no_reconect = true")).unwrap_err();
+        assert!(matches!(err, CliError::Config(_)), "{err}");
+    }
+
+    #[test]
+    fn edge_url_must_parse_with_host() {
+        for bad in ["ws://", "ws://exa mple.com", "wss:example.com"] {
+            let mut c = complete_cli();
+            c.edge_url = Some(bad.into());
+            let err = resolve(&c, &env(), None).unwrap_err();
+            assert!(matches!(err, CliError::Config(_)), "{bad}: {err}");
+        }
     }
 }

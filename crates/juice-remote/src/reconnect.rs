@@ -35,9 +35,9 @@ impl ExponentialBackoff {
 
     /// Return the next delay and advance the counter.
     pub fn next_delay(&mut self) -> Duration {
-        let delay =
-            (self.base.as_secs_f64() * 2.0_f64.powi(self.n as i32)).min(self.max.as_secs_f64());
-        self.n += 1;
+        let exponent = i32::try_from(self.n).unwrap_or(i32::MAX);
+        let delay = (self.base.as_secs_f64() * 2.0_f64.powi(exponent)).min(self.max.as_secs_f64());
+        self.n = self.n.saturating_add(1);
         Duration::from_secs_f64(delay)
     }
 
@@ -66,16 +66,21 @@ async fn sleep_or_shutdown(delay: Duration, shutdown: &CancellationToken) -> boo
 ///
 /// - `Ok(())` → shutdown requested; return `Ok(())`.
 /// - `Unauthorized` → return the error (never retry).
+/// - `Request` (invalid edge URL) → return the error (cannot succeed later).
 /// - `Rejected` → return the error unless `config.reconnect.on_reject` and
 ///   `config.reconnect.enabled`.
 /// - anything else (`Disconnected`, `ClosedBeforeAck`, `Websocket`, …) → back
-///   off and reconnect.
+///   off and reconnect, unless reconnect is disabled.
+///
+/// The backoff counter resets only after a connection that was acknowledged
+/// (`Disconnected`), so repeated connect or handshake failures back off
+/// exponentially up to the cap.
 ///
 /// # Errors
 ///
-/// Returns the terminal `RemoteError` when shutdown is cancelled, when the
-/// token is unauthorized, or when the name is rejected without
-/// `--reconnect-on-reject`.
+/// Returns the terminal `RemoteError`: unauthorized token, invalid URL, a
+/// rejected name without `--reconnect-on-reject`, or any failure when
+/// reconnect is disabled.
 #[allow(clippy::result_large_err)]
 pub async fn run_with_reconnect(
     name: String,
@@ -89,7 +94,7 @@ pub async fn run_with_reconnect(
     let mut backoff = ExponentialBackoff::default();
 
     loop {
-        match serve_once(
+        let err = match serve_once(
             &name,
             &edge_url,
             &api_token,
@@ -100,34 +105,24 @@ pub async fn run_with_reconnect(
         .await
         {
             Ok(()) => return Ok(()),
-            Err(RemoteError::Unauthorized) => return Err(RemoteError::Unauthorized),
+            Err(err @ (RemoteError::Unauthorized | RemoteError::Request(_))) => return Err(err),
             Err(err @ RemoteError::Rejected { .. })
                 if !config.reconnect.on_reject || !config.reconnect.enabled =>
             {
                 return Err(err);
             }
-            Err(RemoteError::Rejected { .. }) => {
-                // Rejected but --reconnect-on-reject (and reconnect) is set:
-                // back off and reconnect.
-                if sleep_or_shutdown(backoff.next_delay(), &shutdown).await {
-                    return Ok(());
-                }
-            }
-            Err(RemoteError::ClosedBeforeAck) if config.reconnect.enabled => {
-                // Connect/auth stage: no successful acknowledgement yet.
-                if sleep_or_shutdown(backoff.next_delay(), &shutdown).await {
-                    return Ok(());
-                }
-            }
-            Err(_) if config.reconnect.enabled => {
-                // Transient failure after a channel was established: reset backoff
-                // to base before retrying.
-                backoff.reset();
-                if sleep_or_shutdown(backoff.next_delay(), &shutdown).await {
-                    return Ok(());
-                }
-            }
-            Err(err) => return Err(err),
+            Err(err) if !config.reconnect.enabled => return Err(err),
+            Err(err) => err,
+        };
+
+        // `Disconnected` is only returned after a successful acknowledgement.
+        if matches!(err, RemoteError::Disconnected(_)) {
+            backoff.reset();
+        }
+        let delay = backoff.next_delay();
+        eprintln!("connection failed: {err}; reconnecting in {delay:?}");
+        if sleep_or_shutdown(delay, &shutdown).await {
+            return Ok(());
         }
     }
 }

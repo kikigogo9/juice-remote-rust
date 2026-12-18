@@ -8,7 +8,6 @@
 use futures::{SinkExt, StreamExt};
 use http::StatusCode;
 use juice_remote_core::frame::Ack;
-use serde_json;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
@@ -182,7 +181,7 @@ impl MockEdge {
         Self {
             url,
             state,
-            connections: connections,
+            connections,
             _server_handle: Some(handle),
         }
     }
@@ -211,6 +210,8 @@ async fn handle_connection(
     let expected_token = state.expected_token.clone();
 
     // Inspect headers during the handshake so we can reject bad tokens with 403.
+    // `ErrorResponse` is Tungstenite's callback error type; its size is not ours.
+    #[allow(clippy::result_large_err)]
     let callback = move |request: &http::Request<()>, mut response: Response| {
         let token = request
             .headers()
@@ -246,7 +247,7 @@ async fn handle_connection(
         tokio::select! {
             Some(frame) = rx.recv() => {
                 state.record_outgoing(&frame);
-                ws_stream.send(Message::Text(frame.into())).await?;
+                ws_stream.send(Message::Text(frame)).await?;
             }
             Some(bytes) = bin_rx.recv() => {
                 ws_stream.send(Message::Binary(bytes)).await?;
@@ -256,8 +257,9 @@ async fn handle_connection(
                     state.record_incoming(&text);
                     info!("mock edge <- {text}");
 
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                        if value.get("name").is_some() {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+                        && value.get("name").is_some()
+                    {
                             // Reject exactly `reject_remaining` announcements
                             // globally, then accept all subsequent ones.
                             let should_reject = {
@@ -285,7 +287,7 @@ async fn handle_connection(
                             };
                             let ack_json = serde_json::to_string(&ack).unwrap();
                             state.record_outgoing(&ack_json);
-                            ws_stream.send(Message::Text(ack_json.into())).await?;
+                            ws_stream.send(Message::Text(ack_json)).await?;
 
                             if state.close_after_ack && ack.accepted {
                                 let should_close = {
@@ -302,7 +304,6 @@ async fn handle_connection(
                                     return Ok(());
                                 }
                             }
-                        }
                     }
                 }
                 Some(Ok(Message::Binary(bytes))) => {

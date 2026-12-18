@@ -9,6 +9,8 @@
 //!   and empty frames.
 //! - ambiguous subscription → error before connecting.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod mock_edge;
 
 use juice_remote::events::{Event, Publisher, Subscriber};
@@ -212,4 +214,58 @@ async fn non_ambiguous_subscription_succeeds() {
     let _ = mock;
     let _ = state;
     let _ = connections;
+}
+
+// ---------------------------------------------------------------------------
+// 5. get::<T>() returns only frames addressed to T
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn get_skips_frames_for_other_subscribed_types() {
+    let state = Arc::new(MockState {
+        expected_token: Some("tok".into()),
+        ..Default::default()
+    });
+    let connections = ConnectionRegistry::new();
+    let mock = MockEdge::spawn(state.clone(), connections).await;
+
+    let mut subscriber = build_subscriber(&mock.url, "tok");
+    subscriber.subscribe::<TemperatureReading>().unwrap();
+    subscriber.subscribe::<Alert>().unwrap();
+
+    let client = tokio::spawn(async move {
+        let alert: Alert = subscriber.get().await.unwrap();
+        alert.level
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    // Subscribed, but not the type being awaited: skipped, not mis-decoded.
+    let reading = TemperatureReading {
+        value: 1.0,
+        unit: "kelvin".into(),
+    };
+    let temp_topic = zmq_topic("TemperatureReading", None);
+    mock.push_binary(encode(&[
+        temp_topic.as_slice(),
+        reading.to_json().as_bytes(),
+    ]));
+
+    let alert_topic = zmq_topic("Alert", Some("lab"));
+    mock.push_binary(encode(&[
+        alert_topic.as_slice(),
+        json!({"level": "high"}).to_string().as_bytes(),
+    ]));
+
+    assert_eq!(client.await.unwrap(), "high");
+}
+
+#[tokio::test]
+async fn get_without_subscribe_errors_instead_of_hanging() {
+    let mut subscriber = build_subscriber("ws://127.0.0.1:1", "tok");
+    let result = subscriber.get::<Alert>().await;
+    assert!(matches!(
+        result,
+        Err(juice_remote::RemoteError::Protocol(_))
+    ));
 }

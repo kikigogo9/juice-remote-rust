@@ -1,5 +1,7 @@
 //! Integration tests for the CLI lifecycle adapter against a local mock edge.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use futures::{SinkExt, StreamExt};
 use juice_remote::config::ReconnectConfig;
 use juice_remote::config::RemoteConfig;
@@ -41,8 +43,7 @@ async fn ctrl_c_graceful_shutdown() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     shutdown_clone.cancel();
 
-    let result = handle.await.unwrap().unwrap();
-    assert_eq!(result, ());
+    handle.await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -1,3 +1,7 @@
+//! M1 multipart codec integration tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use juice_remote_core::multipart::{MultipartError, decode, decode_owned, encode};
 
 #[test]

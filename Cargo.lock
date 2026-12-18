@@ -404,6 +404,7 @@ dependencies = [
  "clap",
  "dotenvy",
  "futures",
+ "http",
  "juice-remote",
  "juice-remote-core",
  "serde",

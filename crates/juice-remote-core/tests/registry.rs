@@ -1,3 +1,7 @@
+//! Task registry integration tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use futures::executor::block_on;
 use juice_remote_core::{
     registry::{Dispatch, Registry, RegistryError},

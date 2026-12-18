@@ -44,9 +44,12 @@ async fn main() -> ExitCode {
     let mut service =
         RemoteService::new(config.name, config.edge_url, config.token).with_config(config.remote);
 
-    service
-        .register::<Ping, _>(|task| Ok(serde_json::json!({ "message": task.message })))
-        .unwrap();
+    if let Err(error) =
+        service.register::<Ping, _>(|task| Ok(serde_json::json!({ "message": task.message })))
+    {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
 
     match juice_remote_cli::run(service).await {
         Ok(()) => ExitCode::SUCCESS,

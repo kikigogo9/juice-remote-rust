@@ -42,11 +42,13 @@ impl TaskError {
     }
 
     /// Convert a handler error to the wire error model.
-    /// `ename` is the last path segment of `std::any::type_name::<E>()`;
+    /// `ename` is the last path segment of `std::any::type_name::<E>()`
+    /// without generic arguments (`my::Wrapper<io::Error>` → `Wrapper`);
     /// `evalue` is the error's `Display`; `traceback` is `""`.
     pub fn from_error<E: Error + Send + Sync + 'static>(error: E) -> Self {
         let type_name = std::any::type_name::<E>();
-        let ename = type_name.split("::").last().unwrap_or("Error").into();
+        let path = type_name.split('<').next().unwrap_or(type_name);
+        let ename = path.rsplit("::").next().unwrap_or("Error").into();
         Self {
             ename,
             evalue: error.to_string(),

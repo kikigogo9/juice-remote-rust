@@ -15,18 +15,17 @@ pub fn zmq_topic(name: &str, topic: Option<&str>) -> Vec<u8> {
 }
 
 /// True when `zmq_topic` (the topic bytes of an incoming multipart frame) is
-/// addressed to event type `name`, using longest-prefix semantics.
+/// addressed to event type `name`: the topic is `name.` or `name.<rest>`.
 ///
 /// A topic `foo.bar.` matches name `foo`; a topic `foo.` does **not** match
-/// name `foobar`. The trailing dot is the delimiter, so we split on `b"."`
-/// and require a full segment match for the leading segment, then allow the
-/// remainder to be anything.
+/// name `foobar`, and `foobar.` does not match `foo`. Names may themselves
+/// contain dots (`Foo.Bar` matches `Foo.Bar.` and `Foo.Bar.x.`). Because
+/// [`check_subscription_ambiguity`] rejects names that are `.`-prefixes of
+/// each other, at most one registered name matches a topic, which makes this
+/// prefix test equivalent to longest-prefix matching.
 pub fn topic_matches(zmq_topic: &[u8], name: &str) -> bool {
-    let mut parts = zmq_topic.split(|b| *b == b'.');
-    match parts.next() {
-        Some(segment) => segment == name.as_bytes(),
-        None => false,
-    }
+    let name = name.as_bytes();
+    zmq_topic.starts_with(name) && zmq_topic.get(name.len()) == Some(&b'.')
 }
 
 /// Error returned when a subscription's name prefix is ambiguous with an
@@ -127,6 +126,14 @@ mod tests {
     }
 
     #[test]
+    fn topic_matches_dotted_name() {
+        assert!(topic_matches(b"Foo.Bar.", "Foo.Bar"));
+        assert!(topic_matches(b"Foo.Bar.x.", "Foo.Bar"));
+        assert!(!topic_matches(b"Foo.Baz.", "Foo.Bar"));
+        assert!(!topic_matches(b"Foo.Bar", "Foo.Bar"));
+    }
+
+    #[test]
     fn ambiguity_none() {
         let existing: Vec<(Vec<u8>, &str)> = vec![(b"Foo.".to_vec(), "Foo")];
         assert!(check_subscription_ambiguity(&existing, "Bar").is_ok());
@@ -136,13 +143,13 @@ mod tests {
     fn ambiguity_new_is_prefix() {
         let existing: Vec<(Vec<u8>, &str)> = vec![(b"Foo.Bar.".to_vec(), "Foo.Bar")];
         let err = check_subscription_ambiguity(&existing, "Foo").unwrap_err();
-        matches!(err, AmbiguousPrefix::NewIsPrefix { .. });
+        assert!(matches!(err, AmbiguousPrefix::NewIsPrefix { .. }));
     }
 
     #[test]
     fn ambiguity_existing_is_prefix() {
         let existing: Vec<(Vec<u8>, &str)> = vec![(b"Foo.".to_vec(), "Foo")];
         let err = check_subscription_ambiguity(&existing, "Foo.Bar").unwrap_err();
-        matches!(err, AmbiguousPrefix::ExistingIsPrefix { .. });
+        assert!(matches!(err, AmbiguousPrefix::ExistingIsPrefix { .. }));
     }
 }
